@@ -1,6 +1,6 @@
 {
-  "name": "UPPCL EDD Muradnagar Report",
-  "short_name": "UPPCL Report",
+  "name": "EDD Muradnagar Daily Report",
+  "short_name": "EDD Muradnagar",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0f3460",
