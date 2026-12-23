@@ -27,6 +27,9 @@
   .search-box { background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 1px 6px rgba(0,0,0,0.08); margin-bottom: 14px; }
   .search-box h2 { margin: 0 0 6px; font-size: 16px; color: #0f3460; }
   .search-box p { margin: 0 0 12px; font-size: 12.5px; color: #64748b; }
+  .s-types { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
+  .s-chip { border: 1.5px solid #cbd5e1; background: #f8fafc; color: #334155; padding: 7px 13px; border-radius: 20px; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: 0.15s; }
+  .s-chip.active { background: #1f4e78; color: #fff; border-color: #1f4e78; }
   .search-row { display: flex; gap: 8px; }
   .search-row input { flex: 1; padding: 12px 14px; font-size: 15px; font-weight: 600; border: 2px solid #cbd5e1; border-radius: 10px; outline: none; }
   .search-row input:focus { border-color: #1f4e78; }
@@ -93,14 +96,14 @@
 <header>
   <div class="hdr-text">
     <h1>⚡ EDD Muradnagar Daily Report</h1>
-    <p>Updated: 23-12-2026 11:36 AM | MTD: 01-12 to 23-12-2026 | ₹ in Lakhs</p>
+    <p>Updated: 23-12-2026 01:04 PM | MTD: 01-12 to 23-12-2026 | ₹ in Lakhs</p>
   </div>
   <button id="installBtn" onclick="installApp()">⬇ Install App</button>
 </header>
 <div class="container">
   <div class="nav-tabs">
     <button id="tabDash" class="nav-tab active" onclick="switchTab('dash')">📊 Dashboard Report</button>
-    <button id="tabSearch" class="nav-tab" onclick="switchTab('search')">🔍 Account Search</button>
+    <button id="tabSearch" class="nav-tab" onclick="switchTab('search')">🔍 Consumer Search</button>
   </div>
 
   <!-- DASHBOARD TAB -->
@@ -137,11 +140,17 @@
     </div>
   </div>
 
-  <!-- ACCOUNT SEARCH TAB (VIEW-ONLY) -->
+  <!-- CONSUMER SEARCH TAB (VIEW-ONLY) -->
   <div id="searchView" style="display:none;">
     <div class="search-box">
-      <h2>🔍 Consumer Account Search (View-Only)</h2>
-      <p>Account Number dalein aur turant Name, Address, Net Outstanding, Last Payment aur Bill/Due Date dekhein.</p>
+      <h2>🔍 Consumer Search (View-Only)</h2>
+      <p>Neeche search option chunein (Account No, Mobile No, Meter No ya Name — Name me 1-2 spelling mistake bhi chalegi):</p>
+      <div class="s-types">
+        <button class="s-chip active" data-type="acct" onclick="setSearchType('acct', this)">Account No</button>
+        <button class="s-chip" data-type="mobile" onclick="setSearchType('mobile', this)">Mobile No</button>
+        <button class="s-chip" data-type="meter" onclick="setSearchType('meter', this)">Meter No</button>
+        <button class="s-chip" data-type="name" onclick="setSearchType('name', this)">Consumer Name</button>
+      </div>
       <div class="search-row">
         <input type="text" id="acctInput" inputmode="numeric" placeholder="Enter Account Number..." onkeydown="if(event.key==='Enter')startAccountSearch()">
         <button onclick="startAccountSearch()">Search</button>
@@ -192,8 +201,9 @@ const CSV_HEADERS = [
 ];
 
 let savedPin = sessionStorage.getItem("uppcl_pin") || "";
-let pendingAction = null; // 'drill' or 'search'
+let pendingAction = null;
 let pendingDrill = null;
+let searchType = "acct";
 let cacheData = {};
 let currentRows = [];
 let filteredRows = [];
@@ -212,6 +222,78 @@ function switchTab(tab) {
   if (tab === 'search') {
     setTimeout(() => document.getElementById('acctInput').focus(), 100);
   }
+}
+
+function setSearchType(type, btn) {
+  searchType = type;
+  document.querySelectorAll('.s-chip').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  const inp = document.getElementById('acctInput');
+  inp.value = '';
+  document.getElementById('searchResult').innerHTML = '';
+  if (type === 'acct') {
+    inp.placeholder = 'Enter Account Number...';
+    inp.inputMode = 'numeric';
+  } else if (type === 'mobile') {
+    inp.placeholder = 'Enter Registered Mobile Number...';
+    inp.inputMode = 'numeric';
+  } else if (type === 'meter') {
+    inp.placeholder = 'Enter Meter Serial Number...';
+    inp.inputMode = 'text';
+  } else {
+    inp.placeholder = 'Enter Consumer Name (e.g. Sandeep Chauhan)...';
+    inp.inputMode = 'text';
+  }
+  inp.focus();
+}
+
+// Fast Levenshtein distance for 1-2 spelling mistake tolerance
+function editDistance(a, b) {
+  if (a === b) return 0;
+  const al = a.length, bl = b.length;
+  if (Math.abs(al - bl) > 2) return 99;
+  const prev = new Array(bl + 1);
+  const curr = new Array(bl + 1);
+  for (let j = 0; j <= bl; j++) prev[j] = j;
+  for (let i = 1; i <= al; i++) {
+    curr[0] = i;
+    let rowMin = i;
+    for (let j = 1; j <= bl; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      if (curr[j] < rowMin) rowMin = curr[j];
+    }
+    if (rowMin > 2) return 99;
+    for (let j = 0; j <= bl; j++) prev[j] = curr[j];
+  }
+  return prev[bl];
+}
+
+function fuzzyNameScore(qNorm, nameNorm) {
+  if (!nameNorm) return -1;
+  if (nameNorm === qNorm) return 0;
+  if (nameNorm.includes(qNorm)) return 0.5;
+  const qWords = qNorm.split(' ').filter(Boolean);
+  const nWords = nameNorm.split(' ').filter(Boolean);
+  if (!qWords.length || !nWords.length) return -1;
+
+  let totalDist = 0;
+  for (const qw of qWords) {
+    const maxAllowed = qw.length >= 5 ? 2 : (qw.length >= 3 ? 1 : 0);
+    let best = 99;
+    for (const nw of nWords) {
+      if (nw.includes(qw)) {
+        best = 0;
+        break;
+      }
+      const d = editDistance(qw, nw);
+      if (d < best) best = d;
+      if (best === 0) break;
+    }
+    if (best > maxAllowed) return -1;
+    totalDist += best;
+  }
+  return 1 + totalDist;
 }
 
 function onSdoChange() {
@@ -309,7 +391,7 @@ function openDrill(fkey, ssLabel, cat, metric) {
 function startAccountSearch() {
   const q = document.getElementById('acctInput').value.trim();
   if (!q) {
-    document.getElementById('searchResult').innerHTML = '<div class="c-card" style="text-align:center;color:#dc2626;">Kripya Account Number dalein.</div>';
+    document.getElementById('searchResult').innerHTML = '<div class="c-card" style="text-align:center;color:#dc2626;">Kripya search karne ke liye kuch type karein.</div>';
     return;
   }
   pendingAction = 'search';
@@ -335,7 +417,8 @@ function submitPin() {
 }
 
 async function runAccountSearch(fromPinModal = false) {
-  const q = document.getElementById('acctInput').value.trim().toLowerCase();
+  const rawQ = document.getElementById('acctInput').value.trim();
+  const q = rawQ.toLowerCase().replace(/\s+/g, ' ');
   const resDiv = document.getElementById('searchResult');
   resDiv.innerHTML = '<div class="c-card" style="text-align:center;color:#475569;">⏳ Searching across all substations...</div>';
 
@@ -349,27 +432,45 @@ async function runAccountSearch(fromPinModal = false) {
     sessionStorage.setItem("uppcl_pin", savedPin);
     if (fromPinModal) closePin();
 
-    let matches = [];
+    let scoredMatches = [];
     for (const grp of groups) {
       for (const arr of Object.values(grp)) {
         for (const r of arr) {
-          const acct = String(r[0] || '').trim().toLowerCase();
-          if (acct === q) {
-            matches.unshift(r);
-          } else if (acct.includes(q)) {
-            matches.push(r);
+          if (searchType === 'acct') {
+            const v = String(r[0] || '').trim().toLowerCase();
+            if (v === q) scoredMatches.push({ score: 0, r });
+            else if (v.includes(q)) scoredMatches.push({ score: 1, r });
+          } else if (searchType === 'mobile') {
+            const v = String(r[1] || '').replace(/\D/g, '');
+            const qd = q.replace(/\D/g, '');
+            if (qd && v === qd) scoredMatches.push({ score: 0, r });
+            else if (qd && v.includes(qd)) scoredMatches.push({ score: 1, r });
+          } else if (searchType === 'meter') {
+            const v = String(r[19] || '').trim().toLowerCase();
+            if (v === q) scoredMatches.push({ score: 0, r });
+            else if (v.includes(q)) scoredMatches.push({ score: 1, r });
+          } else {
+            const nameNorm = String(r[2] || '').trim().toLowerCase().replace(/\s+/g, ' ');
+            const sc = fuzzyNameScore(q, nameNorm);
+            if (sc >= 0) scoredMatches.push({ score: sc, r });
           }
         }
       }
     }
 
-    if (!matches.length) {
-      resDiv.innerHTML = `<div class="c-card" style="text-align:center;color:#dc2626;">Account Number <b>${q}</b> ka koi record nahi mila.</div>`;
+    if (!scoredMatches.length) {
+      resDiv.innerHTML = `<div class="c-card" style="text-align:center;color:#dc2626;"><b>${rawQ}</b> ka koi record nahi mila.</div>`;
       return;
     }
 
-    const shown = matches.slice(0, 10);
-    let html = '';
+    scoredMatches.sort((a, b) => a.score - b.score);
+    const totalFound = scoredMatches.length;
+    const shown = scoredMatches.slice(0, 20).map(x => x.r);
+
+    let html = totalFound > 20
+      ? `<p style="font-size:12px;color:#b45309;margin:0 0 10px;text-align:center;">Total ${totalFound} matches mile — top 20 sabse kareebi results dikhaye ja rahe hain.</p>`
+      : `<p style="font-size:12px;color:#475569;margin:0 0 10px;text-align:center;">Total ${totalFound} matching consumer(s) found.</p>`;
+
     for (const r of shown) {
       const grossPayable = parseNum(r[15]);
       const lastPayAmt = parseNum(r[13]);
@@ -388,7 +489,7 @@ async function runAccountSearch(fromPinModal = false) {
         <div class="c-head">
           <div>
             <div class="c-acct">A/c: ${r[0]}</div>
-            <div style="font-size:12px;color:#475569;margin-top:2px;">${r[6] || '-'} | Feeder: ${r[7] || '-'} | ${r[8] || '-'} (${r[5] || '-'} kW)</div>
+            <div style="font-size:12px;color:#475569;margin-top:2px;">${r[6] || '-'} | Feeder: ${r[7] || '-'} | Meter: <b>${r[19] || '-'}</b></div>
           </div>
           <span class="c-badge">${r[16] || 'BILLED'}</span>
         </div>
